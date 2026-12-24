@@ -224,6 +224,17 @@ def _python_plan(root: Path, source: Path) -> tuple[Command, Path]:
     return _python_command(directory), directory
 
 
+def _gdscript_plan(root: Path, source: Path) -> tuple[Command, Path]:
+    """The project's headless test runner, run where `project.godot` is.
+
+    Not `make test`: make re-imports the project whenever a script's mtime
+    changes, and every mutant changes it.
+    """
+
+    directory = _nearest_marker(source, root, ("project.godot",))
+    return ["godot", "--headless", "--path", ".", "-s", "res://tests/run_tests.gd"], directory
+
+
 def _xcode_flag(project: Path) -> str:
     if project.suffix == ".xcworkspace":
         return "-workspace"
@@ -286,6 +297,7 @@ _PLANS = {
     "typescript": _typescript_plan,
     "rust": _rust_plan,
     "python": _python_plan,
+    "gdscript": _gdscript_plan,
 }
 
 

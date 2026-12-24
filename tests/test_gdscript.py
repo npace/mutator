@@ -128,3 +128,17 @@ func place():
 """
     forms = {site.form_id for site in _sites(tmp_path, source)}
     assert forms == {"defn/_init", "defn-/_ready", "defn/place"}
+
+
+def test_godot_runs_the_project_test_runner_headless_where_project_godot_is(tmp_path):
+    from mutator.runner import test_plan
+
+    root = tmp_path / "repo"
+    game = root / "game"
+    source = game / "tools" / "plan.gd"
+    source.parent.mkdir(parents=True)
+    source.write_text("func f():\n\treturn 1\n", encoding="utf-8")
+    (game / "project.godot").write_text("config_version=5\n", encoding="utf-8")
+    command, directory = test_plan(root, source, "gdscript", None)
+    assert command == ["godot", "--headless", "--path", ".", "-s", "res://tests/run_tests.gd"]
+    assert directory == game.resolve()
