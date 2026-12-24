@@ -55,6 +55,8 @@ def _covered(site: Site, lines: set[int] | None, ignore_coverage: bool) -> bool:
         return True
     if lines is None:
         return False
+    if site.on_load:
+        return bool(lines)
     return site.line in lines or site.anchor_line in lines
 
 

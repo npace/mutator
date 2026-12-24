@@ -22,6 +22,8 @@ class Site:
     mutation_id: str
     # The line its statement starts on; coverage on that line counts for the site.
     anchor_line: int = 0
+    # Runs when its script loads, as a GDScript const does: any hit line in the file covers it.
+    on_load: bool = False
 
     @property
     def description(self) -> str:
