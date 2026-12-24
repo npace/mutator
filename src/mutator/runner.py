@@ -7,6 +7,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -72,9 +73,76 @@ def display_command(command: Command) -> str:
     return " ".join(shlex.quote(part) for part in command)
 
 
+def _kill_group(process: subprocess.Popen) -> None:
+    """The command and everything it started. Each command is its own session."""
+
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def _wait(process: subprocess.Popen, timeout: float | None) -> tuple[str, int, bool]:
+    """Output, exit code, and whether the timeout killed it."""
+
+    try:
+        output, _err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(process)
+        output, _err = process.communicate()
+        return output, 124, True
+    code = process.returncode if process.returncode is not None else 1
+    return output, code, False
+
+
 class CommandRunner:
+    """Runs commands, each in its own session, so a test run can be killed whole.
+
+    A Ctrl-C reaches only mutator, not a command in another session. An
+    interrupted `run` kills its own command. `stop` kills every command still
+    running in other threads and refuses to start new ones.
+    """
+
     def __init__(self, verbose: bool = False):
         self.verbose = verbose
+        self._lock = threading.Lock()
+        self._live: set[subprocess.Popen] = set()
+        self._stopped = False
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stopped = True
+            live = list(self._live)
+        for process in live:
+            _kill_group(process)
+
+    def _start(self, command: Command, cwd: Path, environment: dict) -> subprocess.Popen | None:
+        with self._lock:
+            if self._stopped:
+                return None
+            process = subprocess.Popen(
+                command,
+                cwd=cwd,
+                shell=isinstance(command, str),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                text=True,
+                env=environment,
+            )
+            self._live.add(process)
+            return process
+
+    def _finish(self, process: subprocess.Popen, timeout: float | None) -> tuple[str, int, bool]:
+        try:
+            return _wait(process, timeout)
+        except BaseException:
+            _kill_group(process)
+            process.wait()
+            raise
+        finally:
+            with self._lock:
+                self._live.discard(process)
 
     def run(self, command: Command, cwd: Path, timeout: float | None) -> CommandResult:
         """Run `command` in `cwd`.
@@ -91,28 +159,13 @@ class CommandRunner:
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         _prefer_worker_sources(cwd, environment)
         try:
-            process = subprocess.Popen(
-                command,
-                cwd=cwd,
-                shell=isinstance(command, str),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-                text=True,
-                env=environment,
-            )
+            process = self._start(command, cwd, environment)
         except OSError as exc:
             seconds = time.monotonic() - started
             return CommandResult(code=127, timed_out=False, seconds=seconds, output=str(exc))
-        try:
-            output, _err = process.communicate(timeout=timeout)
-            code = process.returncode if process.returncode is not None else 1
-            timed_out = False
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            output, _err = process.communicate()
-            code = 124
-            timed_out = True
+        if process is None:
+            return CommandResult(code=130, timed_out=False, seconds=0.0, output="stopped")
+        output, code, timed_out = self._finish(process, timeout)
         seconds = time.monotonic() - started
         return CommandResult(code=code, timed_out=timed_out, seconds=seconds, output=output or "")
 

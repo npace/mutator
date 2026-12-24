@@ -233,6 +233,61 @@ def test_a_godot_copy_keeps_its_own_editor_cache_and_skips_build_output(tmp_path
     assert not (worker / "target").exists()
 
 
+def test_ctrl_c_stops_the_mutants_kills_godot_and_leaves_the_project_as_it_was(tmp_path):
+    import os
+    import signal
+    import threading
+    import time
+
+    import pytest
+
+    from mutator.engine import mutate_file
+    from mutator.runner import CommandRunner
+
+    root = tmp_path / "game"
+    source = _game(root)
+    source.write_text("func f():\n\treturn 2 + 3\n", encoding="utf-8")
+    before = _files(root)
+    log = tmp_path / "mutants.log"
+    # The unmutated script passes at once. A mutant records its shell and its
+    # directory, then hangs the way a looping Godot would.
+    command = (
+        "grep -q 'return 2 + 3' tools/plan.gd && exit 0; "
+        f"echo \"$$ $(pwd)\" >> {log}; sleep 30"
+    )
+    started = time.monotonic()
+    # A real SIGINT, as Ctrl-C sends.
+    threading.Timer(1.5, os.kill, (os.getpid(), signal.SIGINT)).start()
+    with pytest.raises(KeyboardInterrupt):
+        mutate_file(
+            source,
+            root,
+            runner=CommandRunner(),
+            covered_lines=None,
+            ignore_coverage=True,
+            mutate_all=True,
+            lines=None,
+            test_command=command,
+            timeout_factor=1000,
+            mutation_warning=50,
+            baselines={},
+            max_workers=1,
+        )
+    assert time.monotonic() - started < 15
+    time.sleep(0.2)
+    entries = [line.split(" ", 1) for line in log.read_text().splitlines()]
+    assert len(entries) == 1
+    for pid, directory in entries:
+        try:
+            os.kill(int(pid), 0)
+            alive = True
+        except ProcessLookupError:
+            alive = False
+        assert not alive
+        assert not Path(directory).exists()
+    assert _files(root) == before
+
+
 def test_the_file_summary_counts_each_status_and_lists_the_survivors(tmp_path):
     from mutator.model import RunResult
     from mutator.report import format_file_summary

@@ -493,8 +493,14 @@ def _run_all(
             )
             for directory in directories
         ]
-        for future in futures:
-            future.result()
+        try:
+            for future in futures:
+                future.result()
+        except BaseException:
+            # A Ctrl-C lands here, in the main thread. Without stop, the pool
+            # would wait while its threads ran every queued mutant.
+            runner.stop()
+            raise
 
 
 def _probe_worker(
