@@ -233,6 +233,33 @@ def test_a_godot_copy_keeps_its_own_editor_cache_and_skips_build_output(tmp_path
     assert not (worker / "target").exists()
 
 
+def test_the_file_summary_counts_each_status_and_lists_the_survivors(tmp_path):
+    from mutator.model import RunResult
+    from mutator.report import format_file_summary
+
+    plan = _sites(tmp_path, "func f(a):\n\treturn a + 2 > 1\n", "tools/plan.gd")
+    shape = _sites(tmp_path, "func g():\n\treturn 4\n", "tools/shape.gd")
+    by_original = {site.original: site for site in plan}
+    statuses = {
+        by_original["+"].mutation_id: "killed",
+        by_original["2"].mutation_id: "timeout",
+        by_original[">"].mutation_id: "survived",
+        by_original["1"].mutation_id: "uncovered",
+    }
+    results = [
+        RunResult(path="tools/plan.gd", forms=[], written=[], sites=plan, statuses=statuses),
+        RunResult(path="tools/shape.gd", forms=[], written=[], sites=shape, statuses={}),
+    ]
+    assert format_file_summary(results) == (
+        "File            Killed  Survived  Uncovered  Timeouts\n"
+        "tools/plan.gd        2         1          1         1\n"
+        "tools/shape.gd       0         0          0         0\n"
+        "\n"
+        "Survivors:\n"
+        "tools/plan.gd:2 > -> >=  [defn/f]\n"
+    )
+
+
 def test_a_mutant_that_hangs_is_a_timeout_counted_killed_and_saved_as_killed(tmp_path):
     from mutator.edn import loads
     from mutator.engine import mutate_file

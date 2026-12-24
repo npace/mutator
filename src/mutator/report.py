@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mutator.model import FormResult, Site
+from mutator.model import TIMEOUT, FormResult, RunResult, Site
 
 
 def _score(form: FormResult) -> str:
@@ -44,6 +44,41 @@ def format_results(forms: list[FormResult]) -> str:
     )
     lines.append("")
     return "\n".join(lines)
+
+
+def _file_counts(result: RunResult) -> tuple[int, int, int, int]:
+    """Killed (timeouts included), survived, uncovered, and timeouts."""
+
+    statuses = list(result.statuses.values())
+    timeouts = statuses.count(TIMEOUT)
+    killed = statuses.count("killed") + timeouts
+    return killed, statuses.count("survived"), statuses.count("uncovered"), timeouts
+
+
+def _survivors(results: list[RunResult]) -> list[str]:
+    found = []
+    for result in results:
+        for site in result.sites:
+            if result.statuses.get(site.mutation_id) == "survived":
+                found.append(f"{site.file}:{site.line} {site.description}  [{site.form_id}]")
+    return found
+
+
+def format_file_summary(results: list[RunResult]) -> str:
+    """One row per file, then each survivor's file, line, and mutation."""
+
+    width = max(len("File"), *(len(result.path) for result in results))
+    lines = [f"{'File':<{width}}  {'Killed':>6}  {'Survived':>8}  {'Uncovered':>9}  {'Timeouts':>8}"]
+    for result in results:
+        killed, survived, uncovered, timeouts = _file_counts(result)
+        lines.append(
+            f"{result.path:<{width}}  {killed:>6}  {survived:>8}  {uncovered:>9}  {timeouts:>8}"
+        )
+    survivors = _survivors(results)
+    lines.append("")
+    lines.append("Survivors:" if survivors else "Survivors: none")
+    lines.extend(survivors)
+    return "\n".join(lines) + "\n"
 
 
 def format_site_log(sites: list[Site], status: dict[str, str]) -> str:

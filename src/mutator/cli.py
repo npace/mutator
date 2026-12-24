@@ -11,7 +11,7 @@ from pathlib import Path
 from mutator.crapper_link import ensure_crapper
 from mutator.coverage import covered_lines
 from mutator.engine import mutate_file, restore_backups, scan_file
-from mutator.report import format_results, format_site_log
+from mutator.report import format_file_summary, format_results, format_site_log
 from mutator.runner import CommandRunner
 from mutator.sources import is_mutable_source, is_skipped_test, iter_source_files
 
@@ -553,6 +553,7 @@ def _mutate_files(options: Options, root: Path, files: list[Path]) -> int:
     baselines: dict[tuple[tuple[str, ...], str], tuple[bool, float, str]] = {}
     forms = []
     written: list[str] = []
+    ran = []
     baseline_failed = False
     survived = False
     for path in files:
@@ -577,8 +578,12 @@ def _mutate_files(options: Options, root: Path, files: list[Path]) -> int:
             baseline_failed = True
         elif outcome == "survived":
             survived = True
+        if outcome in {"ok", "survived"}:
+            ran.append(result)
     if forms:
         print(format_results(forms), end="")
+    if ran:
+        print(format_file_summary(ran), end="")
     for path in written:
         print(f"Wrote {path}", file=sys.stderr)
     return _finish(baseline_failed, survived)

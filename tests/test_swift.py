@@ -507,8 +507,14 @@ raise SystemExit(0)
 """
 
 
+_STATUS_LABELS = {"KILLED", "SURVIVED", "UNCOVERED", "TIMEOUT"}
+
+
 def _labels(output: str, description: str) -> list[str]:
-    return [line.split()[0] for line in output.splitlines() if description in line]
+    """The status labels the site log prints for one mutation."""
+
+    words = [line.split() for line in output.splitlines() if description in line]
+    return [parts[0] for parts in words if parts and parts[0] in _STATUS_LABELS]
 
 
 def _install_xcodebuild(bin_dir: Path, log: Path) -> None:
