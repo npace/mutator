@@ -142,3 +142,86 @@ def test_godot_runs_the_project_test_runner_headless_where_project_godot_is(tmp_
     command, directory = test_plan(root, source, "gdscript", None)
     assert command == ["godot", "--headless", "--path", ".", "-s", "res://tests/run_tests.gd"]
     assert directory == game.resolve()
+
+
+class FakeGodot:
+    """Writes .godot/ the way Godot does, and fails when the script changed."""
+
+    def __init__(self):
+        self.verbose = False
+        self.dirs: list[Path] = []
+
+    def run(self, command, cwd, timeout):
+        from mutator.runner import CommandResult
+
+        self.dirs.append(cwd)
+        (cwd / ".godot" / "uid_cache.bin").write_text(str(cwd), encoding="utf-8")
+        ok = (cwd / "tools" / "plan.gd").read_text(encoding="utf-8").endswith("return 2\n")
+        return CommandResult(code=0 if ok else 1, timed_out=False, seconds=0.01, output="")
+
+
+def _files(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and ".metrics" not in path.parts
+    }
+
+
+def _game(root: Path) -> Path:
+    source = root / "tools" / "plan.gd"
+    source.parent.mkdir(parents=True)
+    source.write_text("func f():\n\treturn 2\n", encoding="utf-8")
+    (root / "project.godot").write_text("config_version=5\n", encoding="utf-8")
+    (root / ".godot").mkdir()
+    (root / ".godot" / "global_script_class_cache.cfg").write_text("list=[]\n", encoding="utf-8")
+    return source
+
+
+def test_a_godot_mutant_runs_in_a_full_copy_outside_the_project(tmp_path):
+    from mutator.engine import mutate_file
+
+    root = tmp_path / "game"
+    source = _game(root)
+    runner = FakeGodot()
+    runner.run(None, root, None)
+    before = _files(root)
+    result = mutate_file(
+        source,
+        root,
+        runner=runner,
+        covered_lines=None,
+        ignore_coverage=True,
+        mutate_all=True,
+        lines=None,
+        test_command=None,
+        timeout_factor=10,
+        mutation_warning=50,
+        baselines={},
+    )
+    assert result.forms[0].killed == 1
+    # The setup run, the baseline in the project, then the workers.
+    workers = runner.dirs[2:]
+    assert workers
+    for worker in workers:
+        assert not worker.resolve().is_relative_to(root.resolve())
+        assert not worker.exists()
+    assert _files(root) == before
+    assert not (root / "target").exists()
+
+
+def test_a_godot_copy_keeps_its_own_editor_cache_and_skips_build_output(tmp_path):
+    from mutator.workers import create_workers
+
+    root = tmp_path / "game"
+    _game(root)
+    (root / "target" / "coverage").mkdir(parents=True)
+    (root / "world" / "build").mkdir(parents=True)
+    (root / "world" / "build" / "level.tscn").write_text("[gd_scene]\n", encoding="utf-8")
+    original = (root / "tools" / "plan.gd").read_bytes()
+    [worker] = create_workers(tmp_path / "run", root, "tools/plan.gd", original, 1, copy=True)
+    assert (worker / ".godot").is_dir() and not (worker / ".godot").is_symlink()
+    assert (worker / ".godot" / "global_script_class_cache.cfg").read_text() == "list=[]\n"
+    assert (worker / "world" / "build" / "level.tscn").is_file()
+    assert not (worker / "world").is_symlink()
+    assert not (worker / "target").exists()

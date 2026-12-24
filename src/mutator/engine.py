@@ -272,6 +272,7 @@ def _apply_selected(
         timeout,
         file_key,
         outcomes,
+        language=language,
     )
     if failure is not None:
         return _worker_failure(file_key, command, failure)
