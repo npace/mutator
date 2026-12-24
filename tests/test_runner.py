@@ -4,6 +4,25 @@ from mutator.runner import CommandRunner, _clojure_command, _python_command, nea
 from mutator.runner import test_plan as plan_command
 
 
+def test_a_command_past_its_timeout_is_killed_with_its_children(tmp_path):
+    import os
+    import time
+
+    started = time.monotonic()
+    result = CommandRunner().run(["sh", "-c", "sleep 30 & echo $! > child; wait"], tmp_path, 0.5)
+    assert result.timed_out
+    assert result.code == 124
+    assert time.monotonic() - started < 10
+    child = int((tmp_path / "child").read_text())
+    time.sleep(0.2)
+    try:
+        os.kill(child, 0)
+        alive = True
+    except ProcessLookupError:
+        alive = False
+    assert not alive
+
+
 def test_nearest_walks_up_to_the_marker(tmp_path):
     root = tmp_path / "proj"
     nested = root / "src" / "demo"

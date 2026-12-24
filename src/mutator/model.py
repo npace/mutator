@@ -4,6 +4,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+# A mutant run ends killed, survived, or in a timeout. A timeout is a kill, and
+# the snapshot uml-viewer reads stores it as killed.
+TIMEOUT = "timeout"
+
+
+def saved_status(status: str) -> str:
+    """The status the snapshot stores: `killed` or `survived`."""
+
+    return "killed" if status == TIMEOUT else status
+
 
 @dataclass(frozen=True)
 class Site:
@@ -48,6 +58,8 @@ class FormResult:
     survived: int = 0
     uncovered: int = 0
     sites: int = 0
+    # The kills that were timeouts. They are already counted in `killed`.
+    timeouts: int = 0
 
     @property
     def score(self) -> float | None:

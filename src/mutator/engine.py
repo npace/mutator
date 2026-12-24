@@ -8,7 +8,7 @@ from pathlib import Path
 from mutator.crapper_link import ensure_crapper
 from mutator.functions import form_digests, form_spans, sites_in_file
 from mutator.metrics import load_history, source_key, write_results
-from mutator.model import FormResult, RunResult, Site
+from mutator.model import TIMEOUT, FormResult, RunResult, Site, saved_status
 from mutator.report import format_scan
 from mutator.runner import Command, CommandRunner, display_command, test_plan
 from mutator.workers import WorkerBuildFailure, run_mutants
@@ -119,13 +119,15 @@ def _forms(
     for key, (start, end, name, private) in sorted(spans.items(), key=lambda item: item[1][0]):
         namespace, form = key
         owned = grouped.get(key, [])
-        killed = survived = uncovered = 0
+        killed = survived = uncovered = timeouts = 0
         for site in owned:
             if not covered[site.mutation_id]:
                 uncovered += 1
                 continue
             status = outcomes.get(site.mutation_id)
-            if status == "killed":
+            if status == TIMEOUT:
+                timeouts += 1
+            if saved_status(status or "") == "killed":
                 killed += 1
             elif status == "survived":
                 survived += 1
@@ -144,6 +146,7 @@ def _forms(
                 killed=killed,
                 survived=survived,
                 uncovered=uncovered,
+                timeouts=timeouts,
                 sites=len(owned),
             )
         )

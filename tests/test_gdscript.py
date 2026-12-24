@@ -145,10 +145,14 @@ def test_godot_runs_the_project_test_runner_headless_where_project_godot_is(tmp_
 
 
 class FakeGodot:
-    """Writes .godot/ the way Godot does, and fails when the script changed."""
+    """Writes .godot/ the way Godot does, and fails when the script changed.
 
-    def __init__(self):
+    With `hang`, a changed script runs until the timeout instead.
+    """
+
+    def __init__(self, hang: bool = False):
         self.verbose = False
+        self.hang = hang
         self.dirs: list[Path] = []
 
     def run(self, command, cwd, timeout):
@@ -157,6 +161,8 @@ class FakeGodot:
         self.dirs.append(cwd)
         (cwd / ".godot" / "uid_cache.bin").write_text(str(cwd), encoding="utf-8")
         ok = (cwd / "tools" / "plan.gd").read_text(encoding="utf-8").endswith("return 2\n")
+        if not ok and self.hang:
+            return CommandResult(code=124, timed_out=True, seconds=timeout, output="")
         return CommandResult(code=0 if ok else 1, timed_out=False, seconds=0.01, output="")
 
 
@@ -225,3 +231,30 @@ def test_a_godot_copy_keeps_its_own_editor_cache_and_skips_build_output(tmp_path
     assert (worker / "world" / "build" / "level.tscn").is_file()
     assert not (worker / "world").is_symlink()
     assert not (worker / "target").exists()
+
+
+def test_a_mutant_that_hangs_is_a_timeout_counted_killed_and_saved_as_killed(tmp_path):
+    from mutator.edn import loads
+    from mutator.engine import mutate_file
+    from mutator.metrics import snapshot_path
+
+    root = tmp_path / "game"
+    source = _game(root)
+    result = mutate_file(
+        source,
+        root,
+        runner=FakeGodot(hang=True),
+        covered_lines=None,
+        ignore_coverage=True,
+        mutate_all=True,
+        lines=None,
+        test_command=None,
+        timeout_factor=10,
+        mutation_warning=50,
+        baselines={},
+    )
+    [form] = result.forms
+    assert (form.killed, form.survived, form.timeouts) == (1, 0, 1)
+    assert list(result.statuses.values()) == ["timeout"]
+    saved = loads(snapshot_path(root, "tools.plan").read_text(encoding="utf-8"))
+    assert list(saved["outcomes"].values()) in (["killed"], [":killed"])

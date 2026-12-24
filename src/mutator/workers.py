@@ -24,7 +24,7 @@ from pathlib import Path
 from queue import Empty, Queue
 from threading import Lock
 
-from mutator.model import Site
+from mutator.model import TIMEOUT, Site
 from mutator.runner import Command
 from mutator.sites import apply_site
 
@@ -408,7 +408,9 @@ def _execute(
         result = runner.run(command, mapped_cwd(directory, root, cwd), timeout)
     finally:
         destination.write_bytes(original)
-    if result.timed_out or result.code != 0:
+    if result.timed_out:
+        return TIMEOUT
+    if result.code != 0:
         return "killed"
     return "survived"
 
