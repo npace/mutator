@@ -6,6 +6,9 @@ Swift use the same decisions as Java, spelled in that language. TypeScript
 also mutates `??` to `||` and `?.` to `.` (removed on a call or index).
 Swift mutates `??` to `||` and wraps a boolean condition of `if`, `guard`,
 `while`, or `repeat-while` in `!()`. JavaScript files use the TypeScript rules.
+GDScript uses the Python set, spelled `and`/`or`, `&&`/`||`, `not`/`!`, and
+`true`/`false`, and also flips `<<`/`>>`. A GDScript number swaps `0` and `1`
+and halves any other value: `3` becomes `1`, `14.0` becomes `7.0`.
 """
 
 from __future__ import annotations
@@ -69,6 +72,8 @@ _SWIFT_SKIP = {
     "if_statement",
     "comment",
 }
+
+_GDSCRIPT_BINARY = {"<<": ">>", ">>": "<<"}
 
 _BOOLEANS = {"true": "false", "false": "true", "True": "False", "False": "True"}
 
@@ -161,10 +166,14 @@ def _category(token: str) -> str:
         return "equality"
     if token in {"&&", "||", "??", "and", "or"}:
         return "logical"
+    if token in _GDSCRIPT_BINARY:
+        return "bitwise"
     return "arithmetic"
 
 
 def _binary_mutant(language: str, token: str) -> str | None:
+    if language == "gdscript" and token in _GDSCRIPT_BINARY:
+        return _GDSCRIPT_BINARY[token]
     if language == "go" and token == "/":
         return None
     if token == "??" and language not in {"typescript", "swift"}:
@@ -340,7 +349,32 @@ def _visit_boolean_token(node, token: str, found: list[RawSite]) -> None:
         _add(found, node, token, _BOOLEANS[token], "boolean")
 
 
-def _visit_constant(node, token: str, found: list[RawSite]) -> None:
+def _gdscript_integer(token: str) -> int:
+    digits = token.replace("_", "")
+    try:
+        return int(digits, 0)
+    except ValueError:
+        return int(digits, 10)
+
+
+def _halved(node_type: str, token: str) -> str | None:
+    """A GDScript number: `0` and `1` swap, any other value is halved."""
+
+    if node_type == "integer":
+        value = _gdscript_integer(token)
+        return "1" if value == 0 else str(value // 2)
+    if node_type == "float":
+        value = float(token.replace("_", ""))
+        return "1.0" if value == 0 else repr(value / 2)
+    return None
+
+
+def _visit_constant(node, token: str, language: str, found: list[RawSite]) -> None:
+    if language == "gdscript":
+        halved = _halved(node.type, token)
+        if halved is not None:
+            _add(found, node, token, halved, "constant")
+        return
     if node.type in _NUMBERS and token in {"0", "1"}:
         _add(found, node, token, _flip01(token), "constant")
 
@@ -363,7 +397,7 @@ def _visit_leaf(node, data: bytes, language: str, found: list[RawSite]) -> None:
     _visit_not(node, token, parent, found)
     _visit_negation(node, token, parent, found)
     _visit_boolean_token(node, token, found)
-    _visit_constant(node, token, found)
+    _visit_constant(node, token, language, found)
 
 
 def _ends_swift_conditions(node, child) -> bool:
