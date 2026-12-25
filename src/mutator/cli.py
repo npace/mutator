@@ -11,7 +11,7 @@ from pathlib import Path
 from mutator.crapper_link import ensure_crapper
 from mutator.coverage import covered_lines
 from mutator.engine import mutate_file, restore_backups, scan_file
-from mutator.report import format_results, format_site_log
+from mutator.report import format_file_summary, format_results, format_site_log
 from mutator.runner import CommandRunner
 from mutator.sources import is_mutable_source, is_skipped_test, iter_source_files
 
@@ -68,10 +68,10 @@ def _test_directory_text() -> str:
 HELP = f"""\
 Usage: mutator [options] [path-or-filter ...]
 
-Discover mutation sites in Clojure, Java, Go, TypeScript, Rust, Python, and Swift,
-run the project's tests against each one, and write `.metrics/mutate` for
-uml-viewer. Namespaces and function names are the ones crapper writes into
-`.metrics/crap.edn`.
+Discover mutation sites in Clojure, Java, Go, TypeScript, Rust, Python, Swift,
+and GDScript, run the project's tests against each one, and write
+`.metrics/mutate` for uml-viewer. Namespaces and function names are the ones
+crapper writes into `.metrics/crap.edn`.
 
 A form id is `defn/<name>` or, for a private operation, `defn-/<name>`.
 uml-viewer joins that name to the operation and joins `:namespace` to the
@@ -129,7 +129,8 @@ named {_skip_directory_text()} are skipped at any depth. A test directory
 path, and so is src/test and src/tests. A deeper directory with one of those
 names, such as src/pkg/test, is mutated. Files whose names mark them as tests
 are also skipped. Swift also skips a directory whose name ends with Tests
-(Tests, AppTests) at any depth, and a file named *Tests.swift.
+(Tests, AppTests) at any depth, and a file named *Tests.swift. GDScript
+skips test_*.gd.
 
 The default, once a snapshot exists, reruns survivors and sites in functions
 whose text changed. Killed mutants in unchanged functions are kept.
@@ -137,8 +138,14 @@ whose text changed. Killed mutants in unchanged functions are kept.
 Selected mutants of one file run at the same time, one worker per core unless
 --max-workers says otherwise. A worker is a symlink overlay under
 target/mutation-workers with its own copy of the mutated file. The project
-tree is left unchanged. A copy left under target/mutator-backup/ by an
-interrupted older run is restored before a non-scan run.
+tree is left unchanged. A GDScript worker is a full copy of the project, with
+its own .godot/, in the system temp directory. A copy left under
+target/mutator-backup/ by an interrupted older run is restored before a
+non-scan run. Ctrl-C kills every running test command.
+
+A mutant that runs past the timeout is reported as TIMEOUT and counted as
+killed. The run ends with killed, survived, uncovered, and timeouts per file,
+then every survivor.
 
 Exit codes:
   0  every executed mutant was killed, or there was nothing to run
@@ -155,9 +162,11 @@ Coverage, when it is produced, uses the same commands as crapper:
   Python       coverage.py LCOV
   Swift        swift test --enable-code-coverage, then llvm-cov JSON;
                or xcodebuild test and xcrun xccov view --report --json
+  GDScript     make coverage, writing target/coverage/gdscript/lcov.info
 
 SwiftPM tests are `swift test`. Xcode and iOS tests are `xcodebuild test`.
-iOS runs only on a Mac with Xcode.
+iOS runs only on a Mac with Xcode. GDScript tests are
+`godot --headless --path . -s res://tests/run_tests.gd` where project.godot is.
 
 A site on a line the report does not mark as hit is uncovered and is not run.
 """
@@ -553,6 +562,7 @@ def _mutate_files(options: Options, root: Path, files: list[Path]) -> int:
     baselines: dict[tuple[tuple[str, ...], str], tuple[bool, float, str]] = {}
     forms = []
     written: list[str] = []
+    ran = []
     baseline_failed = False
     survived = False
     for path in files:
@@ -577,8 +587,12 @@ def _mutate_files(options: Options, root: Path, files: list[Path]) -> int:
             baseline_failed = True
         elif outcome == "survived":
             survived = True
+        if outcome in {"ok", "survived"}:
+            ran.append(result)
     if forms:
         print(format_results(forms), end="")
+    if ran:
+        print(format_file_summary(ran), end="")
     for path in written:
         print(f"Wrote {path}", file=sys.stderr)
     return _finish(baseline_failed, survived)

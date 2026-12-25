@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import sys
+import tempfile
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +24,7 @@ from pathlib import Path
 from queue import Empty, Queue
 from threading import Lock
 
-from mutator.model import Site
+from mutator.model import TIMEOUT, Site
 from mutator.runner import Command
 from mutator.sites import apply_site
 
@@ -88,7 +90,15 @@ def worker_count(site_count: int, requested: int | None) -> int:
     return min(site_count, processors, limit)
 
 
-def new_run_dir(root: Path) -> Path:
+# Godot writes its editor cache, .godot/, inside the project, and an import or
+# coverage pass reads every script under res://. A GDScript worker is therefore
+# a full copy of the project, made outside it.
+COPIED_LANGUAGES = frozenset({"gdscript"})
+
+
+def new_run_dir(root: Path, *, outside: bool) -> Path:
+    if outside:
+        return Path(tempfile.mkdtemp(prefix="mutator-run-"))
     directory = root / "target" / "mutation-workers" / f"run-{uuid.uuid4()}"
     directory.mkdir(parents=True)
     return directory
@@ -324,15 +334,30 @@ def _overlay(worker: Path, root: Path, relative: str, original: bytes) -> None:
     destination.write_bytes(original)
 
 
+def _copy_project(worker: Path, root: Path, relative: str, original: bytes) -> None:
+    """Every file is the worker's own. SKIP_LINK names are left out at the top only:
+    a deeper `build` or `out` directory can be game content."""
+
+    def top_level(directory: str, names: list[str]) -> set[str]:
+        return SKIP_LINK.intersection(names) if Path(directory) == root else set()
+
+    shutil.copytree(root, worker, symlinks=True, ignore=top_level, dirs_exist_ok=True)
+    (worker / relative).write_bytes(original)
+
+
 def create_workers(
-    base: Path, root: Path, relative: str, original: bytes, count: int
+    base: Path, root: Path, relative: str, original: bytes, count: int, copy: bool = False
 ) -> list[Path]:
     created = []
     first = relative.split("/", 1)[0]
-    importers = importers_of(root, relative)
+    importers = set() if copy else importers_of(root, relative)
     for index in range(count):
         worker = base / f"worker-{index}"
         worker.mkdir(parents=True, exist_ok=True)
+        if copy:
+            _copy_project(worker, root, relative, original)
+            created.append(worker)
+            continue
         _copy_configs(worker, root, relative)
         _link_children(worker, root, {first})
         _overlay(worker, root, relative, original)
@@ -383,7 +408,9 @@ def _execute(
         result = runner.run(command, mapped_cwd(directory, root, cwd), timeout)
     finally:
         destination.write_bytes(original)
-    if result.timed_out or result.code != 0:
+    if result.timed_out:
+        return TIMEOUT
+    if result.code != 0:
         return "killed"
     return "survived"
 
@@ -466,8 +493,14 @@ def _run_all(
             )
             for directory in directories
         ]
-        for future in futures:
-            future.result()
+        try:
+            for future in futures:
+                future.result()
+        except BaseException:
+            # A Ctrl-C lands here, in the main thread. Without stop, the pool
+            # would wait while its threads ran every queued mutant.
+            runner.stop()
+            raise
 
 
 def _probe_worker(
@@ -493,21 +526,24 @@ def run_mutants(
     timeout: float,
     file_key: str,
     outcomes: dict[str, str],
+    language: str = "",
 ) -> WorkerBuildFailure | None:
     """Mutate ``sites`` in parallel overlays of ``root``. The source stays put.
 
+    A language in COPIED_LANGUAGES gets full copies outside ``root`` instead.
     The unmutated overlay runs once before any mutant. A failure there is
     returned, and nothing is recorded as killed.
     """
 
     if not sites:
         return None
-    base = new_run_dir(root)
+    copy = language in COPIED_LANGUAGES
+    base = new_run_dir(root, outside=copy)
     failure: WorkerBuildFailure | None = None
     try:
         relative = source.resolve().relative_to(root.resolve()).as_posix()
         directories = create_workers(
-            base, root, relative, original, worker_count(len(sites), max_workers)
+            base, root, relative, original, worker_count(len(sites), max_workers), copy=copy
         )
         failure = _probe_worker(directories[0], root, runner, command, cwd)
         if failure is None:

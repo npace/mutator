@@ -4,6 +4,60 @@ from mutator.runner import CommandRunner, _clojure_command, _python_command, nea
 from mutator.runner import test_plan as plan_command
 
 
+def test_a_command_past_its_timeout_is_killed_with_its_children(tmp_path):
+    import os
+    import time
+
+    started = time.monotonic()
+    result = CommandRunner().run(["sh", "-c", "sleep 30 & echo $! > child; wait"], tmp_path, 0.5)
+    assert result.timed_out
+    assert result.code == 124
+    assert time.monotonic() - started < 10
+    child = int((tmp_path / "child").read_text())
+    time.sleep(0.2)
+    try:
+        os.kill(child, 0)
+        alive = True
+    except ProcessLookupError:
+        alive = False
+    assert not alive
+
+
+def _alive(pid: int) -> bool:
+    import os
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _interrupt_after(seconds: float) -> None:
+    """A real SIGINT, as Ctrl-C sends. _thread.interrupt_main only raises once a
+    blocking read returns, which is not what a user's Ctrl-C does."""
+
+    import os
+    import signal
+    import threading
+
+    threading.Timer(seconds, os.kill, (os.getpid(), signal.SIGINT)).start()
+
+
+def test_ctrl_c_during_a_command_kills_it_and_its_children(tmp_path):
+    import time
+
+    import pytest
+
+    started = time.monotonic()
+    _interrupt_after(0.5)
+    with pytest.raises(KeyboardInterrupt):
+        CommandRunner().run(["sh", "-c", "sleep 30 & echo $! > child; wait"], tmp_path, None)
+    assert time.monotonic() - started < 10
+    time.sleep(0.2)
+    assert not _alive(int((tmp_path / "child").read_text()))
+
+
 def test_nearest_walks_up_to_the_marker(tmp_path):
     root = tmp_path / "proj"
     nested = root / "src" / "demo"

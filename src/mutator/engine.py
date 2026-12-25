@@ -8,7 +8,7 @@ from pathlib import Path
 from mutator.crapper_link import ensure_crapper
 from mutator.functions import form_digests, form_spans, sites_in_file
 from mutator.metrics import load_history, source_key, write_results
-from mutator.model import FormResult, RunResult, Site
+from mutator.model import TIMEOUT, FormResult, RunResult, Site, saved_status
 from mutator.report import format_scan
 from mutator.runner import Command, CommandRunner, display_command, test_plan
 from mutator.workers import WorkerBuildFailure, run_mutants
@@ -55,6 +55,8 @@ def _covered(site: Site, lines: set[int] | None, ignore_coverage: bool) -> bool:
         return True
     if lines is None:
         return False
+    if site.on_load:
+        return bool(lines)
     return site.line in lines or site.anchor_line in lines
 
 
@@ -117,18 +119,7 @@ def _forms(
     for key, (start, end, name, private) in sorted(spans.items(), key=lambda item: item[1][0]):
         namespace, form = key
         owned = grouped.get(key, [])
-        killed = survived = uncovered = 0
-        for site in owned:
-            if not covered[site.mutation_id]:
-                uncovered += 1
-                continue
-            status = outcomes.get(site.mutation_id)
-            if status == "killed":
-                killed += 1
-            elif status == "survived":
-                survived += 1
-            elif lines is None:
-                survived += 1
+        killed, survived, uncovered, timeouts = _tally(owned, covered, outcomes, lines)
         forms.append(
             FormResult(
                 id=form,
@@ -142,10 +133,34 @@ def _forms(
                 killed=killed,
                 survived=survived,
                 uncovered=uncovered,
+                timeouts=timeouts,
                 sites=len(owned),
             )
         )
     return forms
+
+
+def _tally(
+    owned: list[Site],
+    covered: dict[str, bool],
+    outcomes: dict[str, str],
+    lines: set[int] | None,
+) -> tuple[int, int, int, int]:
+    """Killed, survived, uncovered and timeouts among one form's sites."""
+
+    killed = survived = uncovered = timeouts = 0
+    for site in owned:
+        if not covered[site.mutation_id]:
+            uncovered += 1
+            continue
+        status = outcomes.get(site.mutation_id)
+        if status == TIMEOUT:
+            timeouts += 1
+        if saved_status(status or "") == "killed":
+            killed += 1
+        elif status == "survived" or lines is None:
+            survived += 1
+    return killed, survived, uncovered, timeouts
 
 
 def _decode(path: Path) -> tuple[bytes, str] | None:
@@ -270,6 +285,7 @@ def _apply_selected(
         timeout,
         file_key,
         outcomes,
+        language=language,
     )
     if failure is not None:
         return _worker_failure(file_key, command, failure)

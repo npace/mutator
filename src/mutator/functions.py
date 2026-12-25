@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 from mutator.crapper_link import ensure_crapper
+from mutator.gdscript import constants_in_source
 from mutator.model import Site
 from mutator.sites import discover_raw
 
@@ -50,25 +51,23 @@ def _swift_private(header: str) -> bool:
     return re.search(r"\b(?:fileprivate|private)\b", header) is not None
 
 
+_PRIVATE_RULES = {
+    "clojure": lambda name, header: bool(re.match(r"\(defn-", header)),
+    "java": lambda name, header: bool(re.search(r"\bprivate\b", header)),
+    "go": lambda name, header: name[:1].islower(),
+    "python": lambda name, header: _python_private(name),
+    "rust": lambda name, header: re.match(r"pub\s", header) is None,
+    "typescript": _typescript_private,
+    "swift": lambda name, header: _swift_private(header),
+    "gdscript": lambda name, header: name.startswith("_") and name != "_init",
+}
+
+
 def is_private(language: str, name: str, source: str, start: int, end: int) -> bool:
     """True when uml-viewer should treat the operation as private."""
 
-    header = _header(source, start, end)
-    if language == "clojure":
-        return bool(re.match(r"\(defn-", header))
-    if language == "java":
-        return bool(re.search(r"\bprivate\b", header))
-    if language == "go":
-        return name[:1].islower()
-    if language == "python":
-        return _python_private(name)
-    if language == "rust":
-        return re.match(r"pub\s", header) is None
-    if language == "typescript":
-        return _typescript_private(name, header)
-    if language == "swift":
-        return _swift_private(header)
-    return False
+    rule = _PRIVATE_RULES.get(language)
+    return rule is not None and rule(name, _header(source, start, end))
 
 
 def form_id(name: str, private: bool) -> str:
@@ -113,12 +112,20 @@ def project_functions(source: str, path: Path, root: Path):
     language = crapper.discover.language_of(path)
     if language is None:
         return []
-    return crapper.languages.functions_in_file(
-        language,
-        source,
-        path.resolve().as_posix(),
-        root.resolve().as_posix(),
-    )
+    file, base = path.resolve().as_posix(), root.resolve().as_posix()
+    functions = crapper.languages.functions_in_file(language, source, file, base)
+    if language == "gdscript":
+        functions.extend(constants_in_source(source, file, base))
+    return functions
+
+
+def _load_spans(language: str, source: str, path: Path, root: Path) -> set[tuple[int, int]]:
+    """Byte spans of the forms that run when the script loads: GDScript constants."""
+
+    if language != "gdscript":
+        return set()
+    constants = constants_in_source(source, path.resolve().as_posix(), root.resolve().as_posix())
+    return {(fn.start_byte, fn.end_byte) for fn in constants}
 
 
 def _contains(fn, line: int, byte: int | None) -> bool:
@@ -152,6 +159,7 @@ def sites_in_file(source: str, path: Path, root: Path, file_key: str) -> list[Si
     if language is None:
         return []
     functions = project_functions(source, path, root)
+    loads = _load_spans(language, source, path, root)
     privacy = {
         id(fn): is_private(language, fn.name, source, fn.start_line, fn.end_line) for fn in functions
     }
@@ -178,6 +186,7 @@ def sites_in_file(source: str, path: Path, root: Path, file_key: str) -> list[Si
                     file_key, owner.namespace, form, raw.start, raw.end, raw.original, raw.mutant
                 ),
                 anchor_line=raw.anchor_line,
+                on_load=(owner.start_byte, owner.end_byte) in loads,
             )
         )
     return found

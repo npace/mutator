@@ -198,6 +198,16 @@ def test_privacy_headers_digests_owners_and_mutation_fields(tmp_path):
     assert is_private("typescript", "place", "private place() {}\n", 1, 1) is True
     assert is_private("typescript", "place", "function place() {}\n", 1, 1) is False
     assert is_private("cobol", "place", "PLACE.\n", 1, 1) is False
+    assert is_private("clojure", "hide", "(defn- hide [] 1)\n", 1, 1) is True
+    assert is_private("clojure", "show", "(defn show [] 1)\n", 1, 1) is False
+    assert is_private("java", "hide", "private int hide() { return 1; }\n", 1, 1) is True
+    assert is_private("java", "show", "public int show() { return 1; }\n", 1, 1) is False
+    assert is_private("go", "hide", "func hide() {}\n", 1, 1) is True
+    assert is_private("go", "Show", "func Show() {}\n", 1, 1) is False
+    assert is_private("swift", "hide", "fileprivate func hide() {}\n", 1, 1) is True
+    assert is_private("swift", "show", "func show() {}\n", 1, 1) is False
+    assert is_private("gdscript", "_hide", "func _hide():\n\tpass\n", 1, 2) is True
+    assert is_private("gdscript", "_init", "func _init():\n\tpass\n", 1, 2) is False
 
     source = "def place(x):\n    return x > 0\n"
     chunk = "def place(x):\n    return x > 0"

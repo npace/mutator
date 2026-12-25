@@ -12,7 +12,7 @@ from pathlib import Path
 
 from mutator.edn import dumps, keyword, loads
 from mutator.functions import mutation_file, mutation_namespace
-from mutator.model import FormResult, History, PriorForm
+from mutator.model import FormResult, History, PriorForm, saved_status
 
 
 def _relative(path: Path, root: Path) -> str:
@@ -173,6 +173,7 @@ def _file_outcomes(outcomes: dict[str, str], file_key: str) -> dict[str, str]:
     for mutation, status in outcomes.items():
         if mutation_file(mutation) != file_key:
             continue
+        status = saved_status(status)
         if status not in {"killed", "survived"}:
             continue
         found[mutation] = status
