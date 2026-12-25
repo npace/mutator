@@ -273,7 +273,7 @@ def test_a_worker_copies_an_xcode_bundle_and_links_a_file_with_that_suffix(tmp_p
     _write(root / "App.xcodeproj" / "project.pbxproj", "path = App/ContentView.swift;\n")
     _write(root / "Notes.xcodeproj", "not a bundle\n")
     worker = create_workers(
-        new_run_dir(root), root, "App/ContentView.swift", source.read_bytes(), 1
+        new_run_dir(root, outside=False), root, "App/ContentView.swift", source.read_bytes(), 1
     )[0]
     bundle = worker / "App.xcodeproj"
     assert bundle.is_dir() and not bundle.is_symlink()
@@ -299,7 +299,7 @@ def test_a_worker_copies_an_asset_catalog_and_keeps_safe_links(tmp_path):
     _write(root / "DungeonDoor" / "Preview" / "readme.txt", "preview\n")
     _write(root / "Docs" / "readme.txt", "notes\n")
     worker = create_workers(
-        new_run_dir(root),
+        new_run_dir(root, outside=False),
         root,
         "DungeonDoor/Core/AppConfig.swift",
         source.read_bytes(),
@@ -336,7 +336,7 @@ def test_a_worker_does_not_share_swift_build_directories(tmp_path):
     for name in (".build", ".swiftpm", "DerivedData"):
         _write(root / name / "marker", "x")
     worker = create_workers(
-        new_run_dir(root), root, "Sources/Demo/Box.swift", source.read_bytes(), 1
+        new_run_dir(root, outside=False), root, "Sources/Demo/Box.swift", source.read_bytes(), 1
     )[0]
     for name in (".build", ".swiftpm", "DerivedData"):
         assert not (worker / name).exists()

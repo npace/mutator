@@ -96,7 +96,7 @@ def worker_count(site_count: int, requested: int | None) -> int:
 COPIED_LANGUAGES = frozenset({"gdscript"})
 
 
-def new_run_dir(root: Path, outside: bool = False) -> Path:
+def new_run_dir(root: Path, *, outside: bool) -> Path:
     if outside:
         return Path(tempfile.mkdtemp(prefix="mutator-run-"))
     directory = root / "target" / "mutation-workers" / f"run-{uuid.uuid4()}"

@@ -184,15 +184,10 @@ def _game(root: Path) -> Path:
     return source
 
 
-def test_a_godot_mutant_runs_in_a_full_copy_outside_the_project(tmp_path):
+def _mutate_game(source: Path, root: Path, runner):
     from mutator.engine import mutate_file
 
-    root = tmp_path / "game"
-    source = _game(root)
-    runner = FakeGodot()
-    runner.run(None, root, None)
-    before = _files(root)
-    result = mutate_file(
+    return mutate_file(
         source,
         root,
         runner=runner,
@@ -205,6 +200,15 @@ def test_a_godot_mutant_runs_in_a_full_copy_outside_the_project(tmp_path):
         mutation_warning=50,
         baselines={},
     )
+
+
+def test_a_godot_mutant_runs_in_a_full_copy_outside_the_project(tmp_path):
+    root = tmp_path / "game"
+    source = _game(root)
+    runner = FakeGodot()
+    runner.run(None, root, None)
+    before = _files(root)
+    result = _mutate_game(source, root, runner)
     assert result.forms[0].killed == 1
     # The setup run, the baseline in the project, then the workers.
     workers = runner.dirs[2:]
@@ -214,6 +218,19 @@ def test_a_godot_mutant_runs_in_a_full_copy_outside_the_project(tmp_path):
         assert not worker.exists()
     assert _files(root) == before
     assert not (root / "target").exists()
+
+
+def test_a_link_to_a_folder_that_is_not_there_is_copied_as_a_link(tmp_path):
+    root = tmp_path / "game"
+    source = _game(root)
+    (root / "art").symlink_to(tmp_path / "not-checked-out")
+    runner = FakeGodot()
+    runner.run(None, root, None)
+    before = _files(root)
+    result = _mutate_game(source, root, runner)
+    assert result.forms[0].killed == 1
+    assert _files(root) == before
+    assert (root / "art").is_symlink()
 
 
 def test_a_godot_copy_keeps_its_own_editor_cache_and_skips_build_output(tmp_path):
@@ -317,24 +334,11 @@ def test_the_file_summary_counts_each_status_and_lists_the_survivors(tmp_path):
 
 def test_a_mutant_that_hangs_is_a_timeout_counted_killed_and_saved_as_killed(tmp_path):
     from mutator.edn import loads
-    from mutator.engine import mutate_file
     from mutator.metrics import snapshot_path
 
     root = tmp_path / "game"
     source = _game(root)
-    result = mutate_file(
-        source,
-        root,
-        runner=FakeGodot(hang=True),
-        covered_lines=None,
-        ignore_coverage=True,
-        mutate_all=True,
-        lines=None,
-        test_command=None,
-        timeout_factor=10,
-        mutation_warning=50,
-        baselines={},
-    )
+    result = _mutate_game(source, root, FakeGodot(hang=True))
     [form] = result.forms
     assert (form.killed, form.survived, form.timeouts) == (1, 0, 1)
     assert list(result.statuses.values()) == ["timeout"]

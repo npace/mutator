@@ -187,7 +187,7 @@ def test_workers_keep_a_private_copy_and_link_the_rest(tmp_path):
     (tmp_path / "pyproject.toml").write_text("[project]\nname = 'demo'\n", encoding="utf-8")
     original = source.read_bytes()
 
-    base = new_run_dir(tmp_path)
+    base = new_run_dir(tmp_path, outside=False)
     try:
         workers = create_workers(base, tmp_path, "src/demo.py", original, 2)
         assert len(workers) == 2
@@ -228,7 +228,7 @@ def test_node_imports_the_worker_copy_through_a_relative_specifier(tmp_path):
     distant.write_text('import { value } from "../src/find.mjs";\nconsole.log(value)\n', encoding="utf-8")
     (tmp_path / "tests" / "other.test.mjs").write_text("export const n = 1\n", encoding="utf-8")
 
-    base = new_run_dir(tmp_path)
+    base = new_run_dir(tmp_path, outside=False)
     try:
         worker = create_workers(base, tmp_path, "src/find.mjs", source.read_bytes(), 1)[0]
         private = worker / "src" / "find.mjs"
@@ -356,7 +356,7 @@ def test_importers_keep_queries_hashes_bare_specifiers_and_nesting(tmp_path):
     git_hook.parent.mkdir()
     git_hook.write_text('import { value } from "../src/find.mjs";\n', encoding="utf-8")
     original = source.read_bytes()
-    base = new_run_dir(tmp_path)
+    base = new_run_dir(tmp_path, outside=False)
     try:
         worker = create_workers(base, tmp_path, "src/find.mjs", original, 1)[0]
         nested_dir = worker / "src" / "nested"
