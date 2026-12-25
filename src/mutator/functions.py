@@ -51,27 +51,23 @@ def _swift_private(header: str) -> bool:
     return re.search(r"\b(?:fileprivate|private)\b", header) is not None
 
 
+_PRIVATE_RULES = {
+    "clojure": lambda name, header: bool(re.match(r"\(defn-", header)),
+    "java": lambda name, header: bool(re.search(r"\bprivate\b", header)),
+    "go": lambda name, header: name[:1].islower(),
+    "python": lambda name, header: _python_private(name),
+    "rust": lambda name, header: re.match(r"pub\s", header) is None,
+    "typescript": _typescript_private,
+    "swift": lambda name, header: _swift_private(header),
+    "gdscript": lambda name, header: name.startswith("_") and name != "_init",
+}
+
+
 def is_private(language: str, name: str, source: str, start: int, end: int) -> bool:
     """True when uml-viewer should treat the operation as private."""
 
-    header = _header(source, start, end)
-    if language == "clojure":
-        return bool(re.match(r"\(defn-", header))
-    if language == "java":
-        return bool(re.search(r"\bprivate\b", header))
-    if language == "go":
-        return name[:1].islower()
-    if language == "python":
-        return _python_private(name)
-    if language == "rust":
-        return re.match(r"pub\s", header) is None
-    if language == "typescript":
-        return _typescript_private(name, header)
-    if language == "swift":
-        return _swift_private(header)
-    if language == "gdscript":
-        return name.startswith("_") and name != "_init"
-    return False
+    rule = _PRIVATE_RULES.get(language)
+    return rule is not None and rule(name, _header(source, start, end))
 
 
 def form_id(name: str, private: bool) -> str:

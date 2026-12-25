@@ -119,20 +119,7 @@ def _forms(
     for key, (start, end, name, private) in sorted(spans.items(), key=lambda item: item[1][0]):
         namespace, form = key
         owned = grouped.get(key, [])
-        killed = survived = uncovered = timeouts = 0
-        for site in owned:
-            if not covered[site.mutation_id]:
-                uncovered += 1
-                continue
-            status = outcomes.get(site.mutation_id)
-            if status == TIMEOUT:
-                timeouts += 1
-            if saved_status(status or "") == "killed":
-                killed += 1
-            elif status == "survived":
-                survived += 1
-            elif lines is None:
-                survived += 1
+        killed, survived, uncovered, timeouts = _tally(owned, covered, outcomes, lines)
         forms.append(
             FormResult(
                 id=form,
@@ -151,6 +138,29 @@ def _forms(
             )
         )
     return forms
+
+
+def _tally(
+    owned: list[Site],
+    covered: dict[str, bool],
+    outcomes: dict[str, str],
+    lines: set[int] | None,
+) -> tuple[int, int, int, int]:
+    """Killed, survived, uncovered and timeouts among one form's sites."""
+
+    killed = survived = uncovered = timeouts = 0
+    for site in owned:
+        if not covered[site.mutation_id]:
+            uncovered += 1
+            continue
+        status = outcomes.get(site.mutation_id)
+        if status == TIMEOUT:
+            timeouts += 1
+        if saved_status(status or "") == "killed":
+            killed += 1
+        elif status == "survived" or lines is None:
+            survived += 1
+    return killed, survived, uncovered, timeouts
 
 
 def _decode(path: Path) -> tuple[bytes, str] | None:
